@@ -1,0 +1,6 @@
+bin/
+obj/
+migration.local.json
+/migration.json
+/dist/
+migration-journal.json*

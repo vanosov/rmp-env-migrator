@@ -1,0 +1,23 @@
+{
+  "source": {
+    "customerId": 0,
+    "globalConnectionString": "",
+    "broadcastConnectionString": "",
+    "rmsConnectionString": ""
+  },
+  "target": {
+    "customerId": 0,
+    "globalConnectionString": "",
+    "broadcastConnectionString": "",
+    "rmsConnectionString": "",
+    "rmsLive": {
+      "ingestHost": null,
+      "omePassphrase": null,
+      "directSrtHost": null,
+      "directSrtPorts": null,
+      "rtspSignId": null,
+      "rtspSignApp": null,
+      "rtspSignPassphrase": null
+    }
+  }
+}
