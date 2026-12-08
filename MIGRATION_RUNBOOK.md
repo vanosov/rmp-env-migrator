@@ -1,41 +1,41 @@
-# Покрокова міграція RMP, RMS і Broadcast
+# RMP, RMS, and Broadcast Migration Runbook
 
-## 1. Перевірте, що цільове середовище працює
+## 1. Verify that the target environment is operational
 
-1. Переконайтеся, що цільові RMP, RMS і Broadcast розгорнуті й запущені, а штатні seed jobs завершилися успішно. Відкрийте цільові Admin portal і Video portal за їхніми поточними адресами та перевірте вхід у Admin portal.
-2. Перевірте, що цільовий RMP використовує цільовий RMS API, primary storage і Event Grid. За потреби перевірте завантаження, обробку й відтворення тестового відео. Для переносу підготуйте чисту ціль зі штатним seed і порожнім Tenant DB щодо медіа. Тестове відео можна перевірити на окремій копії середовища або повернути ціль до seed після перевірки.
-3. Звірте, що в цілі створено потрібні застосунки й сайти, ролі та службових користувачів `administrator` і `formeruser`, якщо вони є в джерелі. Цільовий кастомер має бути зареєстрований у Broadcast. Якщо клієнт використовує live streaming, підготуйте реєстрації акаунтів за розділом 3.
-4. Зафіксуйте поточну маршрутизацію доменів, визначте вікно обслуговування та відповідальних за SQL, Storage і перемикання. Підготуйте резервні копії або точки відновлення чотирьох цільових баз зі стану після seed. Перевірте, що їх можна використати для відновлення.
+1. Confirm that the target RMP, RMS, and Broadcast services are deployed and running and that their standard seed jobs succeeded. Open the target Admin and Video portals at their current URLs and verify that you can sign in to the Admin portal.
+2. Verify that the target RMP uses the target RMS API, primary storage, and Event Grid. If needed, upload a test video and verify processing and playback. Start the migration with a clean, seeded target and a Tenant DB with no media. Use a separate copy of the environment for the test upload or restore the target to its seeded state afterward.
+3. Verify that the required applications, sites, and roles exist in the target. The service users `administrator` and `formeruser` must exist in the target if they exist in the source. Verify that the target customer is registered in Broadcast. If the customer uses live streaming, prepare the account registrations in section 3.
+4. Record the current domain routing, schedule the maintenance window, and assign owners for SQL, Storage, and cutover. Create backups or restore points for the four target databases in their seeded state. Verify that they can be used for recovery.
 
-## 2. Отримайте SQL connection strings і OME passphrase
+## 2. Retrieve the SQL connection strings and OME passphrase
 
-1. Відкрийте **Azure Portal → Key Vault → Objects → Secrets** окремо для вихідного й цільового середовищ. У кожному секреті відкрийте поточну версію і натисніть **Show Secret Value**. Перенесіть значення безпосередньо в локальний `migration.json`. [Отримання секретів у Azure Portal](https://learn.microsoft.com/en-us/azure/key-vault/secrets/quick-create-portal#retrieve-a-secret-from-key-vault)
-2. Для кожного середовища звірте SQL-сервер і назву бази в отриманих рядках. Якщо назви секретів відрізняються, перевірте їх у конфігурації конкретного deployment.
+1. In the **Azure portal**, go to **Key Vault → Objects → Secrets** for each environment. Open the current version of each secret and select **Show Secret Value**. Copy the values directly into the local `migration.json`. [Retrieve a secret in the Azure portal](https://learn.microsoft.com/en-us/azure/key-vault/secrets/quick-create-portal#retrieve-a-secret-from-key-vault)
+2. Verify the SQL server and database name in each connection string. If the secret names differ, check the configuration for that deployment.
 
-| Поле в `source` і `target` | Призначення | Типова назва секрету |
+| Field in `source` and `target` | Database | Typical secret name |
 | --- | --- | --- |
-| `globalConnectionString` | RMP Global | `sql-db-global-connection-string` або `sql-db-global-admin-connection-string` |
-| `broadcastConnectionString` | Broadcast DB | `sql-db-broadcast-connection-string` або `sql-db-broadcast-admin-connection-string` |
-| `rmsConnectionString` | RMS DB | `rms-rms-db-connection-string` для стандартного namespace `rms` |
+| `globalConnectionString` | RMP Global | `sql-db-global-connection-string` or `sql-db-global-admin-connection-string` |
+| `broadcastConnectionString` | Broadcast DB | `sql-db-broadcast-connection-string` or `sql-db-broadcast-admin-connection-string` |
+| `rmsConnectionString` | RMS DB | `rms-rms-db-connection-string` for the standard `rms` namespace |
 
-Tenant DB мігратор знаходить сам через `dbo.DBConnection` у Global DB для вибраного кастомера. Перевірте, що всі його застосунки ведуть до потрібної Tenant DB. Для запуску потрібна мережева доступність усіх чотирьох баз у кожному середовищі. Джерелу потрібен SQL-доступ на читання. Цілі потрібні права на читання й записи, передбачені міграцією, включно з `IDENTITY_INSERT` для таблиць, де переносяться вихідні ID.
+The migrator resolves the Tenant DB through `dbo.DBConnection` in the Global DB for the selected customer. Verify that all of the customer's applications point to the intended Tenant DB. The machine running the migrator needs network access to all four databases in each environment. The source needs SQL read access. The target needs read and write permissions for the migration, including `IDENTITY_INSERT` on tables that retain source IDs.
 
-3. У **цільовому RMS Key Vault** знайдіть `rms-<namespace>-ome-proxy-passphrase`, наприклад `rms-rms-ome-proxy-passphrase`. Значення внесіть у `target.rmsLive.omePassphrase`, якщо переносите Universal V2 або legacy SRT через OME. Це пароль для **вхідного SRT-потоку** від енкодера. Він має збігатися зі значенням, яке використовує цільовий OME proxy.
-4. Тримайте заповнений `migration.json` на робочій машині з обмеженим доступом. До Confluence, тикетів, чатів і звітів переносьте тільки назви полів або секретів. Рядки підключення, паролі та SAS зберігайте через погоджений механізм для секретів.
+3. In the **target RMS Key Vault**, find `rms-<namespace>-ome-proxy-passphrase`, for example `rms-rms-ome-proxy-passphrase`. Set `target.rmsLive.omePassphrase` to this value when migrating Universal V2 or legacy SRT through OME. The passphrase is used for **incoming SRT streams from the encoder** and must match the value used by the target OME proxy.
+4. Keep the populated `migration.json` on a workstation with restricted access. Use field or secret names in Confluence, tickets, chat, and reports. Store connection strings, passwords, and SAS tokens through the approved secrets management process.
 
-## 3. Підготуйте AMS-акаунти й заповніть конфіг
+## 3. Prepare the AMS accounts and configure the migrator
 
-### Якщо клієнт використовує live streaming
+### If the customer uses live streaming
 
-1. У вихідній **RMP Tenant DB** перевірте `dbo.AmsAccount`. Для кожного акаунта випишіть `MediaServiceName`, `ResourceGroupName` та `SubscriptionId` і звірте, до яких сайтів він прив’язаний через `dbo.Site2AmsAccount`.
-2. У вихідній **Broadcast DB** перевірте `ls.AmsAccount` для `source.customerId`. Зіставте `ls.LiveSource.AmsAccountId` невидалених джерел із `ls.AmsAccount.Id` і запишіть, які джерела використовують кожен акаунт і який у них провайдер (AMS, RMS V2 або Mux). Generic-джерело може мати порожній `AmsAccountId`.
-3. Зареєструйте в цільових **RMP Tenant DB** і **Broadcast DB** відповідний акаунт для кожної потрібної реєстрації джерела. Використовуйте штатну процедуру реєстрації акаунтів у цільовому deployment. Для RMS звірте ім’я акаунта, ресурсну групу й підписку цільового ресурсу та прив’язки до цільових сайтів. Для Mux підготуйте цільовий акаунт із доступом до відповідного Mux-ресурсу. Використовуйте endpoint, сховище й облікові дані, налаштовані для цілі. SQL ID акаунтів можуть відрізнятися.
-4. Зіставте акаунти сорсу й таргета для обох баз. Під час кроку 6 мігратор зіставляє кілька Broadcast-акаунтів за назвою в межах вибраного клієнта. Для кожного акаунта з джерелами AMS/RMS V2 заздалегідь перенесіть відповідні зупинені live events в RMS-акаунт, прив’язаний на таргеті. Для джерел Mux заповніть токен у відповідному цільовому Broadcast-акаунті.
+1. In the source **RMP Tenant DB**, check `dbo.AmsAccount`. Record `MediaServiceName`, `ResourceGroupName`, and `SubscriptionId` for each account, and check its site assignments in `dbo.Site2AmsAccount`.
+2. In the source **Broadcast DB**, check `ls.AmsAccount` for `source.customerId`. Match `ls.LiveSource.AmsAccountId` for non-deleted sources to `ls.AmsAccount.Id`. Record which sources use each account and their providers (AMS, RMS V2, or Mux). A Generic source may have a null `AmsAccountId`.
+3. Create a corresponding registration in the target **RMP Tenant DB** and **Broadcast DB** for each required source registration. Follow the standard registration procedure for the target deployment. For RMS, verify the target account name, resource group, subscription, and site assignments. For Mux, prepare a target account with access to the corresponding Mux resource. Use the endpoints, storage, and credentials configured for the target. SQL account IDs can differ between environments.
+4. Verify the source-to-target account mappings for both databases. Step 6 matches multiple Broadcast accounts by name within the selected customer. For each account with AMS or RMS V2 sources, migrate its stopped live events to the linked target RMS account before running step 6. For Mux sources, configure the token on the corresponding target Broadcast account.
 
-### Конфіг і запуск мігратора
+### Configure and start the migrator
 
-1. Розпакуйте комплект для Windows x64. Розмістіть `RmpMigrator.exe` і `migration.json` в одній папці. За оновлення програми зберігайте свій конфіг і журнал у цій папці.
-2. Заповніть `source.customerId` та `target.customerId` за записами `dbo.Customer` у відповідних Global DB. ID можуть відрізнятися. Якщо в базі кілька клієнтів, звірте ім’я та підключення Tenant DB саме того, чий контент переносите. Заповніть три SQL-рядки в кожній секції.
+1. Extract the Windows x64 package. Place `RmpMigrator.exe` and `migration.json` in the same folder. Keep your configuration and journal in that folder when updating the executable.
+2. Set `source.customerId` and `target.customerId` using the records in `dbo.Customer` in the respective Global databases. The IDs can differ. If a database contains multiple customers, verify the name and Tenant DB mapping for the customer whose content you are migrating. Enter the three SQL connection strings for each environment.
 
 ```json
 {
@@ -57,92 +57,92 @@ Tenant DB мігратор знаходить сам через `dbo.DBConnectio
 }
 ```
 
-Замініть приклади ID та значень на фактичні. За потреби додайте такі поля:
+Replace the example IDs and placeholders with the actual values. Add these fields as needed:
 
-| Поле | Коли заповнювати |
+| Field | When to set it |
 | --- | --- |
-| `source.rmsAccountId`, `target.rmsAccountId` | Якщо мігратор знаходить кілька пов’язаних RMS-акаунтів, у `source.rmsAccountId` вкажіть GUID акаунта, позначеного в RMP як дефолтний. GUID беріть із колонки `dbo.Account.MediaServiceId` у вихідній RMS-базі. Для `target.rmsAccountId` за потреби вкажіть GUID вибраного цільового акаунта. |
-| `target.rmsLive.ingestHost` | Якщо в цільовому RMS DB немає `live.ingest.host`. Вкажіть повне ім’я цільового ingest-хоста без протоколу. |
-| `target.rmsLive.directSrtHost`, `target.rmsLive.directSrtPorts` | Для legacy direct SRT. Візьміть хост і кількість портів із цільового розгортання. |
-| `target.rmsLive.rtspSignId`, `target.rmsLive.rtspSignApp`, `target.rmsLive.rtspSignPassphrase` | Для legacy RTSP Push беріть значення з конфігурації цільового RMS Web API. `rtspSignId` відповідає `RtspPublishSignOptions:Id`, а `rtspSignApp` — `RtspPublishSignOptions:AppName` у `appsettings.json` або налаштуваннях деплою. `rtspSignPassphrase` беріть із секрету `rms-<namespace>-nimble-rtsp-publish-passphrase` в Azure Key Vault цільового середовища, де `<namespace>` — Kubernetes namespace цільового RMS. Цих параметрів немає в SQL-базах. Для RTSP Pull перевірте, що ціль має мережевий доступ до вихідного RTSP endpoint. |
-| `broadcastRmsLiveEvents` | Якщо цільовий RMS live event уже створено під іншим іменем. Ключ — SQL ID з вихідної `ls.LiveSource`, значення — ім’я цільової RMS-події. Приклад `"broadcastRmsLiveEvents": { "123": "live_example" }`. |
+| `source.rmsAccountId`, `target.rmsAccountId` | If the migrator finds multiple linked RMS accounts, set `source.rmsAccountId` to the GUID of the account marked as default in RMP. Get the GUID from `dbo.Account.MediaServiceId` in the source RMS database. If needed, set `target.rmsAccountId` to the GUID of the selected target account. |
+| `target.rmsLive.ingestHost` | When the target RMS DB has no `live.ingest.host` setting. Enter the full hostname of the target ingest endpoint without a protocol. |
+| `target.rmsLive.directSrtHost`, `target.rmsLive.directSrtPorts` | For legacy direct SRT. Use the hostname and port count from the target deployment. |
+| `target.rmsLive.rtspSignId`, `target.rmsLive.rtspSignApp`, `target.rmsLive.rtspSignPassphrase` | For legacy RTSP Push, use the target RMS Web API configuration. `rtspSignId` maps to `RtspPublishSignOptions:Id` and `rtspSignApp` maps to `RtspPublishSignOptions:AppName` in `appsettings.json` or the deployment settings. Get `rtspSignPassphrase` from the `rms-<namespace>-nimble-rtsp-publish-passphrase` secret in the target environment's Azure Key Vault, where `<namespace>` is the target RMS Kubernetes namespace. These settings are unavailable in SQL databases. For RTSP Pull, verify that the target can reach the source RTSP endpoint. |
+| `broadcastRmsLiveEvents` | When the target RMS live event already exists under a different name. The key is the SQL ID from the source `ls.LiveSource` and the value is the target RMS event name. Example `"broadcastRmsLiveEvents": { "123": "live_example" }`. |
 
-Невикористані умовні поля можна пропустити. Відкрийте `RmpMigrator.exe` подвійним кліком. Програма сама прочитає файл і повідомить про відсутні або некоректні обов’язкові поля.
+Omit any conditional fields you do not use. Double-click `RmpMigrator.exe`. It reads the configuration automatically and reports missing or invalid required fields.
 
-## 4. Запустіть план і усуньте розбіжності
+## 4. Run the plan and resolve discrepancies
 
-1. Виберіть **1. Preview and validate migration (plan)**. Звірте ID клієнта, доступність SQL-баз і лічильники користувачів, медіа, RMS assets, невидалених live sources та каналів. На цілі після seed очікуються службові користувачі, порожній каталог медіа та порожній Broadcast щодо каналів і джерел.
-2. Звірте **RMP Tenant AMS accounts** і **Broadcast AMS accounts**. План видає помилку, якщо в цілі відповідних акаунтів за кількістю менше. Порівняйте лічильники з відповідностями акаунтів, які підготували в розділі 3.
-3. Звірте **AES-128 encryption** в обох блоках. Для застосунків із AES-128 у цілі мають збігатися налаштування та існувати потрібна Content Key Policy. Окремо перевірте інші streaming і content key policies, на які посилаються locators, потрібні для відтворення. Перенесення конфігурації RMP зберігає цільові параметри підключень, доменів і AES-128.
-4. Для Broadcast звірте live event name кожного джерела AMS/RMS V2 з подією, що переноситься пунктом 2, або з окремо підготовленою подією в цілі. Цільова подія має бути зупинена і відповідати типу провайдера. Для Mux потрібен цільовий акаунт із доступом до відповідного Mux-ресурсу. Наявність RMS live events за потрібними іменами перевіряється у пункті 6.
-5. Якщо план завершився помилкою, виправте передумови й повторіть **1**. Збережіть лічильники й погоджені винятки, щоб звірити їх після переносу.
+1. Select **1. Preview and validate migration (plan)**. Verify the customer IDs, SQL connectivity, and counts for users, media, RMS assets, and non-deleted Broadcast live sources and channels. After seeding, the target should have its service users, an empty media catalog, and no Broadcast live sources or channels.
+2. Check **RMP Tenant AMS accounts** and **Broadcast AMS accounts**. The plan reports an error if the target has fewer accounts in either database. Compare the counts with the account mappings prepared in section 3.
+3. Check **AES-128 encryption** in both environments. For applications that use AES-128, the target settings must match and the required Content Key Policy must exist. Also check any other streaming and content key policies referenced by locators needed for playback. The RMP configuration transfer preserves the target connection settings, domains, and AES-128 settings.
+4. For Broadcast, check the live event name for each AMS or RMS V2 source against the event migrated in option 2 or provisioned separately in the target. The target event must be stopped and match the provider type. Mux needs a target account with access to the corresponding Mux resource. Menu option 6 checks for RMS live events under the required names.
+5. If the plan fails, correct the prerequisites and rerun **1**. Record the counts and any agreed exceptions for comparison after migration.
 
-## 5. Виконайте SQL-перенос
+## 5. Run the SQL migration
 
-У погоджене вікно припиніть зміни контенту на джерелі, зупиніть live events і дочекайтеся завершення поточних операцій. Залишайте джерело й ціль доступними для мігратора та контрольних перевірок. Для масового переносу оцініть час і блокування SQL на репетиції з репрезентативним обсягом.
+During the maintenance window, stop content changes in the source, stop the live events, and wait for in-flight operations to finish. Keep both environments accessible to the migrator and for verification. For a large migration, measure the duration and SQL locking in a rehearsal with a representative data set.
 
-Вибирайте пункти по одному. Переходьте до наступного після `Completed` і звірки результату.
+Run one menu option at a time. Continue after the step reports `Completed` and you have verified its results.
 
-| Пункт | Що перевірити після виконання |
+| Menu option | Verify after completion |
 | --- | --- |
-| **2. Migrate RMS assets and live events** | Звірте кількість assets, locators, tracks і визначень live events. Перевірте primary storage цілі. GUID ресурсів і назви контейнерів зберігаються, live events у цілі зупинені. Локатори з відсутньою policy у джерелі або цілі пропускаються з окремими лічильниками. Їхні assets і tracks переносяться. Якщо пропущений locator потрібен для відтворення, підготуйте policy, повторіть перенос RMS за узгодженим порядком і перевірте відтворення до перемикання. |
-| **3. Migrate RMP portal configuration** | Звірте застосунки, сайти, мови, ролі, поля і шаблони метаданих. Переконайтеся, що сайти лишилися прив’язаними до цільового RMS. |
-| **4. Migrate RMP users** | Звірте доданих користувачів, рольові прив’язки, папки обраного й дозволені домени. Очікуйте різницю між кількістю доданих і загальною кількістю користувачів через службові облікові записи, створені seed. |
-| **5. Migrate content & metadata** | Послідовно виконує перенос структури, VOD-медіа, деталей, зв’язків та аліасів, а потім підписок, каруселей і розширеного пошуку. Звірте `MediaItem`, `MediaItemOptions` і публікації на сайтах. Рядок `Broadcast-linked media deferred` показує записи, які цей перенос залишає поза обсягом. Рядок `RMS playback URLs checked` відображає SQL-перевірку locator, тому відтворення перевіряється окремо. |
-| **6. Migrate Broadcast data** | Спочатку переносить Broadcast, потім учасників каналів і прив’язки VOD-плейлистів у Tenant DB. Видалені джерела й канали пропускаються. Канал із видаленим default source переноситься без нього. Завершені ефіри з видаленим джерелом відображаються в лічильнику пропущених. Перевірте кількість каналів і джерел та доступ учасників. |
+| **2. Migrate RMS assets and live events** | Check the asset, locator, track, and live event definition counts. Verify the target primary storage. Resource GUIDs and container names are preserved, and target live events are stopped. The report lists separate counts for locators skipped because a policy is missing in the source or target. Their assets and tracks still migrate. If a skipped locator is needed for playback, prepare the policy, rerun the RMS transfer using the agreed procedure, and verify playback before cutover. |
+| **3. Migrate RMP portal configuration** | Verify applications, sites, languages, roles, and metadata fields and templates. Confirm that sites remain linked to the target RMS. |
+| **4. Migrate RMP users** | Verify added users, role assignments, favorites folders, and allowlisted domains. The number of added users differs from the total because the seed process already created the service accounts. |
+| **5. Migrate content & metadata** | Runs the structure, VOD media, details, relationships and aliases, then follows, carousels, and advanced search. Check `MediaItem`, `MediaItemOptions`, and site publishing assignments. `Broadcast-linked media deferred` counts items outside the scope of this transfer. `RMS playback URLs checked` reports the SQL locator check. Verify playback separately. |
+| **6. Migrate Broadcast data** | Transfers Broadcast data first, then channel participants and VOD playlist links in the Tenant DB. The transfer skips deleted sources and channels. A channel whose default source was deleted migrates with that reference cleared. The report counts finished streams skipped because their source was deleted. Check channel and source counts and participant access. |
 
-Live-медіа RMP з `LiveStreamId` або `LiveChannelId`, live-вкладення й метадані, RMS live outputs та стан попередніх запусків, джоби, API keys, Secure Embed й email-шаблони залишаються поза SQL-переносом. Звичайні опубліковані VOD-записи переносить пункт 5.
+The SQL transfer excludes RMP media linked through `LiveStreamId` or `LiveChannelId`, live attachments and metadata, RMS live outputs and prior run state, jobs, API keys, Secure Embed, and email templates. Published VOD records are included in option 5.
 
-### Якщо етап перервався
+### If a step stops
 
-- Знайдіть останній рядок `Running` і повідомлення `Step failed`. Усуньте причину й повторно виберіть той самий пункт. Групи 5 і 6 продовжуються з першого незавершеного підкроку.
-- `migration-journal.json` зберігає успіх кожного підкроку поруч із програмою. За зміни вмісту `migration.json` журнал почнеться заново. Уже перенесені дані залишаються в базах.
-- Якщо потрібно повторити завершений етап, спочатку визначте стан цілі. Пункти міграції мають різні передумови, зокрема чистий стан Tenant DB перед переносом користувачів та структури. Архівування журналу повертає пункти в меню. Для повного повторного прогону підготуйте свіжу ціль зі seed або відновіть перевірену початкову копію.
+- Find the last `Running` line and the `Step failed` message. Resolve the issue and select the same menu option again. Options 5 and 6 resume at the first incomplete substep.
+- `migration-journal.json` records completed substeps next to the executable. Changing the contents of `migration.json` starts a fresh journal. Previously migrated data remains in the databases.
+- Before rerunning a completed step, check the state of the target. Steps have different prerequisites, including a clean Tenant DB before the users and structure passes. Archiving the journal makes the menu options available again. For a full rerun, prepare a freshly seeded target or restore a verified baseline backup.
 
-## 6. Скопіюйте файли Azure Storage
+## 6. Copy the Azure Storage files
 
-1. Складіть список контейнерів і префіксів лише для кастомера, якого переносите. Для RMS джерело даних — `dbo.Assets` вибраного акаунта з полями `Properties_StorageAccountName` і `Properties_Container`. Навіть якщо у вихідних assets кілька storage accounts, цільовий SQL запис спрямовує їх у primary storage цільового RMS під вихідною назвою контейнера. Звірте, що там уже є або буде копія кожного потрібного контейнера.
-2. Для RMP звірте окремі файли, на які посилаються перенесені записи: оригінали завантажень, субтитри, вкладення, мініатюри та зображення. Для Broadcast перевірте splash, logo і banner каналів та подій. Визначте шляхи за конфігурацією і фактичними файлами. Для спільних RMP-контейнерів копіюйте лише потрібні файли цього кастомера й перевіряйте цільовий префікс, особливо якщо змінився `customerId`.
-3. Для окремих RMS-контейнерів можна використати AzCopy. Приклад для облікового запису Microsoft Entra з доступом до обох сховищ в одному tenant. Підставте справжні адреси сховищ і той самий контейнер в обох URL.
+1. Inventory only the containers and prefixes for the customer being migrated. For RMS, use `Properties_StorageAccountName` and `Properties_Container` in `dbo.Assets` for the selected account. Source assets can use multiple storage accounts. The target SQL rows refer to the target RMS primary storage under the original container names. Verify that each required container is already there or will be copied there.
+2. For RMP, identify the files referenced by the migrated records, including original uploads, captions, attachments, thumbnails, and images. For Broadcast, check the splash, logo, and banner images for channels and events. Identify paths from the deployment configuration and the files themselves. In shared RMP containers, copy only the customer's required files and verify the destination prefix, especially if `customerId` changed.
+3. Use AzCopy for individual RMS containers. This example uses a Microsoft Entra identity that can access both storage accounts in the same tenant. Substitute the correct storage URLs and use the same container name in both URLs.
 
 ```powershell
 azcopy login
 azcopy copy 'https://<source-storage>.blob.core.windows.net/<container>' 'https://<target-primary-storage>.blob.core.windows.net/<container>' --recursive=true --overwrite=false
 ```
 
-`--overwrite=false` залишає наявні цільові файли як є. Якщо після попереднього копіювання в джерелі були зміни, звірте пропущені файли та виконайте погоджену фінальну дельту в тому самому вікні, коли записи на джерелі зупинені. [Копіювання між Azure Storage accounts](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azcopy-blobs-copy) · [Звірка й копіювання новіших файлів](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azcopy-blobs-synchronize)
-4. Для кожної операції збережіть Job ID і перевірте завершення без помилок. Звірте перелік шляхів, розміри й очікувані маніфести та сегменти в цілі. Якщо обидва середовища використовують ті самі blobs, перевірте доступ із цільового RMS і фактичний шлях замість копіювання.
+`--overwrite=false` leaves existing destination files as they are. If the source changed after an initial copy, review the skipped files and copy the agreed final delta in the same maintenance window while source writes are stopped. [Copy between Azure Storage accounts](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azcopy-blobs-copy) · [Compare and copy newer files](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azcopy-blobs-synchronize)
+4. Record the Job ID for each transfer and verify that it finished without errors. Compare paths and file sizes, and check that the expected manifests and segments exist in the target. If both environments share the same blobs, verify the actual path and access from the target RMS.
 
-## 7. Перевірте ціль до перемикання
+## 7. Verify the target before cutover
 
-1. Перебудуйте пошукові індекси RMP і Broadcast для цільового кастомера штатним способом цього deployment. Дочекайтеся успішного завершення і відкрийте пошук, списки медіа, канали та ефіри за цільовими адресами.
-2. Якщо переносили `MediaAlias`, після SQL-коміту очистіть ключ `<instance>:MediaAliases_<targetCustomerId>` у цільовому Redis. Відкрийте кілька старих посилань через цільові портали. Коли `CustomerId` відрізняється, мігратор додає відповідності від старих публічних медіа-ID до нових.
-3. Звірте кількість користувачів, VOD, assets, locators і каналів з урахуванням seed і погоджених пропусків. Перевірте вхід звичайного й адміністративного користувачів, доступ до обмеженого контенту, обране, каруселі й пошук.
-4. Відкрийте перенесені VOD, перевірте запуск плеєра, перемотування, субтитри, аудіодоріжки, вкладення, завантаження та старий embed URL, якщо він використовується. Для AES-128 відкрийте захищене відео з цільового порталу й перевірте отримання ключа цільовим плеєром.
-5. Перевірте цільові live sources, канали, шаблони, доступ учасників і прив’язані плейлисти. Проведіть короткий тест ingest і playback для використовуваних протоколів. Повторно налаштуйте auto-start майбутніх ефірів у цільовому середовищі.
-6. Підтвердьте готовність до перемикання лише після перевірки SQL, завершення копіювання та успішних контрольних сценаріїв на цілі.
+1. Rebuild the target customer's RMP and Broadcast search indexes using the standard procedure for that deployment. Wait for a successful rebuild, then check search, media lists, channels, and streams at the target URLs.
+2. If you migrated `MediaAlias`, clear `<instance>:MediaAliases_<targetCustomerId>` in the target Redis after the SQL commit. Open a sample of old links through the target portals. When `CustomerId` differs, the migrator maps old public media IDs to their new values.
+3. Verify user, VOD, asset, locator, and channel counts, accounting for seed records and agreed skips. Check sign-in for a regular user and an administrator, access to restricted content, favorites, carousels, and search.
+4. Open a sample of migrated VOD and verify startup, seeking, captions, audio tracks, attachments, downloads, and legacy embed URLs where used. For AES-128, load a protected video from the target portal and verify that the target player can obtain the key.
+5. Verify live sources, channels, templates, participant access, and linked playlists in the target. Run a short ingest and playback test for the protocols in use. Reconfigure auto-start for scheduled streams in the target environment.
+6. Approve the cutover after the SQL checks, storage copy, and target verification scenarios have passed.
 
-## 8. Перемкніть домени та підготуйте відкат
+## 8. Switch domains and prepare for rollback
 
-1. Зафіксуйте поточні записи DNS або правила маршрутизації, цільові endpoints, хто виконує перемикання і хто ухвалює відкат. Підтвердьте, що цільові домени й TLS готові.
-2. Перемкніть маршрути в механізмі цього deployment, наприклад Azure Front Door, gateway або DNS. Перевірте публічні адреси порталів, RMS playback і потрібні live ingest endpoints. Виконайте короткі контрольні перевірки з пункту 7 вже за робочими доменами.
-3. Якщо ключові сценарії не працюють, зупиніть записи в ціль, поверніть попередні маршрути та перевірте роботу джерела. Якщо в цілі вже з’явилися нові записи чи файли, зафіксуйте їх і погодьте перенесення цих змін до відновлення штатних записів на джерелі.
-4. Зберігайте джерело, резервні копії та звіти до завершення погодженого вікна відкату. Після підтвердження успіху відновіть штатні операції в цілі.
+1. Record the current DNS records or routing rules, the target endpoints, who will perform the cutover, and who decides whether to roll back. Verify that the target domains and TLS are ready.
+2. Switch traffic through the routing mechanism used by the deployment, such as Azure Front Door, a gateway, or DNS. Verify the public portal addresses, RMS playback, and required live ingest endpoints. Repeat the short checks from section 7 through the live domains.
+3. If a critical scenario fails, stop writes to the target, restore the previous routes, and verify that the source works. If new records or files already exist in the target, record them and agree on how to reconcile them before resuming normal source writes.
+4. Keep the source environment, backups, and reports until the agreed rollback window closes. Resume normal operations in the target after confirming the cutover succeeded.
 
-## Додаток. Типові збої
+## Appendix. Common failures
 
-| Симптом | Дія |
+| Symptom | Action |
 | --- | --- |
-| `migration.json was not found` або порожні поля | Перевірте папку запущеного `.exe` і обидві секції конфіга. Закрийте й знову відкрийте програму після виправлення. |
-| `Fill in target.rmsLive.omePassphrase` | Візьміть значення з Key Vault цільового RMS за кроком 2. |
-| `Target ... is missing ... AMS account(s)` | Перевірте, чи правильно обрано Tenant DB і Broadcast customer та чи підготовлені акаунти потрібних провайдерів. |
-| `Broadcast live sources reference more than one source account` | Звірте `AmsAccountId` невидалених джерел вибраного кастомера. Погодьте зіставлення з командою міграції до повторного запуску. |
-| `Target RMS is missing ... required stopped live event(s)` | Звірте ім’я, тип, стан і акаунт цільової події. Якщо ім’я змінилося, заповніть `broadcastRmsLiveEvents`. |
-| `Streaming locators skipped ... policy is missing` | Звірте перелік пропущених із потрібними посиланнями. Для потрібних locators підготуйте відповідні політики й повторіть перенос RMS до перемикання. |
-| `RMS transfer could not insert Assets: a target row already uses a unique key` | Звірте дублікати GUID, імен і пар storage account + container. При спільному контейнері перевірте обидва assets і їхні locators до узгодження виправлення. |
+| `migration.json was not found` or missing fields | Check the folder containing the executable you launched and both configuration sections. Close and restart the migrator after fixing the file. |
+| `Fill in target.rmsLive.omePassphrase` | Retrieve the value from the target RMS Key Vault as described in section 2. |
+| `Target ... is missing ... AMS account(s)` | Verify the selected Tenant DB and Broadcast customer, and confirm that accounts for the required providers were prepared. |
+| `Broadcast live sources reference more than one source account` | Check `AmsAccountId` on the selected customer's non-deleted sources. Agree on the mapping with the migration team before retrying. |
+| `Target RMS is missing ... required stopped live event(s)` | Verify the target event name, type, state, and account. If the event name changed, set `broadcastRmsLiveEvents`. |
+| `Streaming locators skipped ... policy is missing` | Compare the skipped locators with the links that need to work. Provision the required policies and rerun the RMS transfer before cutover. |
+| `RMS transfer could not insert Assets: a target row already uses a unique key` | Check for duplicate GUIDs, names, and storage account and container pairs. If two assets share a container, check both assets and their locators before deciding how to fix the conflict. |
 
-### Скидання локальної тестової цілі
+### Reset a local test target
 
-Закрийте мігратор. Для повернення до seed відновіть збережену початкову копію всіх чотирьох цільових баз або створіть їх заново й повторіть штатний seed. Резервну копію поточного стану зробіть перед скиданням. Звірте підключення, службових користувачів, пустий каталог контенту й прив’язки RMS/Broadcast. Якщо у конфігу вказано `target.rmsAccountId`, після повторного seed звірте його з новим GUID. Архівуйте `migration-journal.json`, щоб наступний запуск почався з чистого журналу.
+Close the migrator. To return to the seeded state, restore the baseline backup of all four target databases or recreate them and rerun the standard seed. Back up the current state before resetting. Verify connectivity, service users, the empty media catalog, and the RMS and Broadcast mappings. If `target.rmsAccountId` is set, verify it against the new GUID after reseeding. Archive `migration-journal.json` so the next run starts with an empty journal.
 
-Технічні деталі SQL-переносу та перелік таблиць дивіться в [README мігратора](README.md).
+For SQL transfer details and the table list, see the [migrator README](README.md).

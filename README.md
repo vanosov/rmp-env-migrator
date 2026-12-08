@@ -1,165 +1,68 @@
 # RMP Migrator
 
-Окремий проєкт для міграції контенту одного клієнта RMP разом із пов’язаним RMS між двома середовищами Azure Managed Application. Оператор має виконати міграцію за інструкцією і перевірити роботу RMP та RMS разом перед перемиканням.
+A standalone .NET tool that migrates one RMP customer and its associated RMS content between Azure Managed Application environments. Follow the [migration runbook](MIGRATION_RUNBOOK.md) for target preparation, storage copy, validation, cutover, and rollback.
 
-Порядок дій оператора описано в [покроковій інструкції з міграції](MIGRATION_RUNBOOK.md).
+## Build and run
 
-## Вихідні умови
+Build with `dotnet build -c Release` using the .NET 10 SDK. To publish a self-contained Windows x64 executable, run:
 
-- Джерело — робоче продуктивне середовище RMP із пов’язаним RMS. Перевірку мігратора проводимо на тестових середовищах.
-- Ціль — нове розгортання RMP і RMS після успішного першого деплою. Seed створює клієнта RMP `Ravnur video`, п’ять застосунків і обліковий запис RMS `default`. Під час seed RMP налаштовуються зв’язок із цільовим RMS, конфігурація Broadcast Service, сховище, Event Grid і ключ RMS API.
-- До імпорту оператор перевіряє успішність обох seed jobs і роботу цілі. Мінімальна перевірка охоплює вхід в Admin portal, доступність RMS і завантаження короткого тестового відео в RMP з перевіркою обробки та відтворення.
+```powershell
+dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+```
 
-Під час планування переносу потрібно зіставити дані джерела з уже створеними записами цілі та визначити, як зберегти робочі прив’язки цільового середовища.
+The package includes a blank `migration.json`. Place the completed configuration next to the executable. Enter the customer IDs and the RMP Global, Broadcast, and RMS SQL connection strings for both environments. The migrator resolves the RMP Tenant database from RMP Global. Keep the filled configuration local.
 
-## Перша версія
+Verify the target seed jobs and confirm that sign-in, video processing, and playback work in the target before importing. Seed the portal applications and register the necessary RMS and Broadcast accounts. Run **1. Preview and validate migration (plan)** before the migration steps.
 
-- .NET CLI перевіряє джерело й ціль та переносить погоджені SQL-дані RMP і RMS. План охоплює RMP Global, Tenant і Broadcast та базу RMS. Перелік сутностей і порядок переносу визначаємо за попередньою міграцією.
-- Runbook описує підготовку цільових RMP і RMS, ручне копіювання файлів у відповідних сховищах Azure Storage за потреби, перевірку, перемикання та відкат. Окремий крок перевіряє прив’язку RMP до цільового RMS і налаштування цільового сховища, Event Grid та ключа RMS API.
-- Конфігурація містить ідентифікатори клієнта й середовищ, назви баз RMP і RMS та посилання на секрети. Облікові дані надаються під час запуску.
-
-## Запуск мігратора
-
-1. Розпакуйте комплект в окрему папку. Поруч із `RmpMigrator.exe` уже є `migration.json`.
-2. Відкрийте `migration.json` у текстовому редакторі. У секціях `source` і `target` заповніть `customerId` і три SQL connection strings (`globalConnectionString`, `broadcastConnectionString`, `rmsConnectionString`). Для вибору конкретного RMS-акаунта можна додати `rmsAccountId` у відповідну секцію. Зберігайте заповнений файл локально, оскільки він може містити паролі.
-3. Відкрийте `RmpMigrator.exe` подвійним кліком. Програма читає файл зі своєї папки й показує відсутні або некоректні обов’язкові поля до відкриття SQL-з’єднань.
-4. Виберіть **1. Preview and validate migration (plan)**. Перевірте доступ до баз і лічильники вибраних кастомерів. Після успішного плану запускайте пункти **2–6** по черзі. Якщо етап завершився помилкою, усуньте причину й виберіть той самий пункт знову. Пункт **0** закриває програму.
-
-`plan` перевіряє реєстрацію кастомера в Broadcast і показує кількість невидалених live sources і channels, користувачів і медіа в RMP та assets у RMS. Для кожного середовища план показує кількість AMS-акаунтів у RMP Tenant та Broadcast. Якщо в цілі акаунтів менше, ніж у джерелі, план перелічує бази, де їх бракує. У блоках Source і Target відображається стан AES-128. Розбіжність між середовищами або між відповідними застосунками завершує перевірку помилкою. Якщо AES-128 увімкнено, мігратор також звіряє content key policy в цільовому RMS.
-
-Меню позначає завершені пункти як `[Completed]`. Якщо група виконана частково, меню показує кількість завершених підкроків. При повторному виборі група продовжиться з першого незавершеного підкроку. `plan` можна виконувати повторно.
-
-Журнал `migration-journal.json` зберігається поруч із програмою. Його прив’язано до вмісту `migration.json`. Якщо файл конфігурації зміниться, наступний запуск почне новий журнал. Скидання журналу впливає лише на позначки в меню.
-
-## Перенесення RMS
-
-Виконайте `plan` з підготовленим конфігом. Для `apply-rms` потрібні права читання SQL для джерела та читання й вставки у відповідні таблиці цільового RMS. Команда використовує ті самі `customerId` і налаштування вибору RMS-акаунтів.
-
-### Інваріанти RMS
-
-- **Обсяг акаунта.** SQL-вибірка переносить assets вибраного RMS-акаунта й лише ті locators і tracks, які належать цьому акаунту та його assets. У цілі всі три види записів отримують `AccountId` цільового акаунта.
-- **Ідентичність і сховище.** SQL-вставка зберігає GUID assets, streaming locators і tracks та їхні зв’язки через `AssetId`. Вона зберігає назви контейнерів та замінює `Properties_StorageAccountName` усіх assets на єдине primary storage цільового акаунта. SQL Server генерує `IntId` і `RowVersion`.
-- **Атомарність і повторний запуск.** Target-транзакція вставляє всі три види записів разом. Рядок із тим самим GUID і тими самими даними після переприв’язки зараховується як уже перенесений. Якщо його поля відрізняються або інший рядок займає унікальне ім’я, транзакція переривається.
-
-Для переносу потрібна таблиця `AssetTracks` у джерелі й цілі. Якщо в джерелі ще немає поля `CreatedByApiVersion`, у цільовий asset записується `NULL`. Локатори, що посилаються на відсутню policy у вибраному вихідному або цільовому RMS-акаунті, пропускаються. Звіт показує кількість пропущених окремо для джерела й цілі. Їхні assets і tracks переносяться. Після налаштування політик у тестових базах відсутні локатори можна додати повторним запуском переносу RMS з новим журналом. Окремо підготуйте blobs, потрібні фільтри та параметри шифрування сховища. Після копіювання файлів перевірте відтворення за перенесеним locator GUID і відображення треків.
-
-### RMS Live Events
-
-Перед `apply-rms` зупиніть live events вибраного RMS-акаунта й дочекайтеся завершення операцій. Команда переносить визначення `LiveEvents` з їхніми GUID, іменами, налаштуваннями та ключами публікації. Підставляє цільовий акаунт, регіон і адреси ingest/preview. Цільові події створюються зупиненими. Live outputs, історія операцій та стан попереднього запуску лишаються в джерелі. Раніше заархівований VOD переноситься через assets, locators і tracks.
-
-Адреса ingest береться з цільового RMS `live.ingest.host`. Якщо параметр задано через DNS zone розгортання, вкажіть повне ім’я в `target.rmsLive.ingestHost`. Legacy preview використовує хост цільового `default` streaming endpoint. Залежно від протоколів у джерелі, заповніть секцію `target.rmsLive` у JSON з потрібними полями:
-
-- **OME SRT і Universal V2.** `omePassphrase`.
-- **Legacy direct SRT.** `directSrtHost` і `directSrtPorts` з цільового розгортання. Команда резервує вільний порт у цільовій `SrtPorts`.
-- **Legacy RTSP Push.** `rtspSignId`, `rtspSignApp` і `rtspSignPassphrase`. Для RTSP Pull у цілі має бути доступне налаштоване джерело.
-
-Однакові записи пропускаються при повторному запуску. Конфлікт GUID або імені чи відсутнє налаштування відкочує запис RMS, включно з виділеними direct SRT портами.
-
-### Вікно переносу та обсяг
-
-Запускайте фінальний `apply-rms` у вікні обслуговування після зупинки змін контенту, щоб SQL-дані відповідали скопійованим файлам. Під час читання джерела команда використовує `SERIALIZABLE`, який може заблокувати паралельні зміни, зокрема в інших акаунтах тієї самої бази при ескалації блокувань. [Документація SQL Server про блокування](https://learn.microsoft.com/en-us/sql/relational-databases/sql-server-transaction-locking-and-row-versioning-guide#lock-escalation)
-
-На локальному SQL Server без паралельного навантаження перенос 50 000 assets, 99 999 streaming locators і 149 998 tracks зайняв 8,0 с. Повторний запуск зайняв 8,2 с і не створив дублікатів. Час для клієнтського Azure SQL визначайте за репетицією на тестовому середовищі з репрезентативним обсягом і подібними ресурсами.
-
-Якщо джерело має залишатися активним, перед таким запуском перевірте можливість читати з узгодженого snapshot і завантажувати дані в тимчасові таблиці до початку фінальної транзакції. Якщо репетиція покаже, що фінальний запис не вкладається у вікно, оцініть пакетний перенос, де кожен asset записується разом зі своїми locators і tracks. Поточний `apply-rms` комітить усі записи цілі разом.
-
-## Перенесення конфігурації RMP
-
-Після `plan` запустіть цей крок на свіжій цілі з успішним seed. Обидва RMP вже мають бути прив’язані до своїх RMS-акаунтів. Для цільових Global і Tenant потрібні права читання, вставки та оновлення таблиць у межах етапу.
-
-1. Зіставляє наявні `Customer` і `Application` у Global за заданими ID кастомерів і типами застосунків. Для повторюваних типів потрібен унікальний заголовок.
-2. Оновлює налаштування порталів у `Settings`, `MainSettings`, `AudioSettings`, `VideoSettings`, `PhotoSettings` і `DocumentSettings` за цільовими ID. Список переносних колонок визначений у коді. Підключення, домени, налаштування AES-128 і `ApplicationConfigurationSetting` підготовані в цільовому середовищі окремо.
-3. Об’єднує `AttachmentSettings` за цільовим кастомером, типом вкладення й ознакою live.
-4. Об’єднує `Language` за кодом мови і `UserRole` за точною назвою з урахуванням регістру. У цілі є одна роль за замовчуванням, що відповідає ролі джерела.
-5. Оновлює наявні `Site` з ID цільових застосунків і ролей. Додає `Site2AmsAccount` до вибраного RMS-акаунта цілі. Для `Tenant.Settings` переносить підтримувані налаштування автоперекладу, термінів зберігання, RSS, CAPTCHA, OpenAI, брендингу та `SitesForPublish` із заміною ID сайтів. Підключення Watch Folder і токени інтеграцій беруться з цілі.
-6. Об’єднує `MetaDataField` та `MetaDataTemplate` за назвами. Додає чи оновлює `MetaDataPredefinedValue` та додає зв’язки `MetaDataTemplateFields` за новими ID.
-
-Перенос зіставляє записи за їхніми ключами. Дублікати ключів переривають операцію. Незіставлені записи цілі зберігаються. Global і Tenant мають окремі транзакції. Спочатку фіксується Tenant, потім Global. Якщо збій стався під час другого коміту, повторіть ту саму команду для завершення переносу.
-
-## Перенесення користувачів RMP
-
-Запускайте після `apply-rmp-config` у вікні обслуговування. Для переносу мають бути зіставлені сайти, мови й ролі, а в цілі мають існувати службові `administrator` і `formeruser`, якщо вони є в джерелі. Цільовий Tenant має бути без медіа й записів FavoritesMedia. Для переносу FolderId потрібні права на IDENTITY_INSERT та заміну seed-папок у FavoritesFolder.
-
-- **Користувачі.** Нові записи `User` зберігають `UserName`, профіль, статус, тип ідентичності та наявні хеші паролів. `DefaultSite` і `LanguageId` переприв’язуються до цілі. Одноразові токени активації та скидання пароля випускає цільове середовище.
-- **Seed і доступи.** Цільові профілі, облікові дані, ролі й поштові налаштування `administrator` та `formeruser` зберігаються. Для інших користувачів `User2Role` використовує цільові `SiteId` і `RoleId`, а `UserMailOptions` переноситься за `UserName`. Конфлікт ідентичності чи додаткова роль у вже наявного користувача цілі зупиняє перенос. Зіставлений користувач зберігає поточні облікові дані цілі.
-- **Обране.** Команда зберігає вихідні `FolderId`. Якщо потрібний ID зайняла seed-папка за замовчуванням `administrator` або `formeruser`, команда перепризначає їй ID в тій самій транзакції та зберігає власника, назву й дату створення. Конфлікт зі звичайною цільовою папкою зупиняє операцію. `FavoritesMedia` переноситься після `MediaItem` і використовує вихідний `FolderId`.
-- **Домени.** `WhitelistDomains` переноситься зі збереженням `CreatedBy`. Якщо у whitelist цілі вже є домен поза списком джерела, команда зупиняється, щоб оператор узгодив правила доступу.
-
-Зміни Tenant DB фіксуються однією транзакцією. Повторний запуск до переносу медіа звіряє наявні записи за тими самими вихідними ID папок. Після SQL-переносу перебудуйте індекси RMP у цілі та перевірте вхід тестового користувача, ролі на порталах і папки обраного.
-
-## Перенесення груп, категорій і папок RMP
-
-Запускайте після `apply-rmp-users`, поки цільовий Tenant DB ще без медіа. Для вставки вихідних ID потрібен доступ до `IDENTITY_INSERT` у цільових таблицях `Group`, `Category` і `Folder`.
-
-1. Переносить `Group` і `Category` із вихідними ID та цільовими `SiteId`.
-2. Переносить `Folder` із вихідними ID та зв’язками з групами й користувачами.
-3. Переносить `Groups2Members`, `Category2User` і `PendingGroupMembers` зі статусами, ознаками адміністратора та наявними даними запрошень. SQL-перенос не надсилає запрошень повторно.
-
-**Ідентичність і доступ.** Усі шість таблиць фіксуються в одній транзакції Tenant DB. Рядки з тим самим ключем і тими самими даними пропускаються. Конфлікт даних або додатковий зв’язок доступу чи запрошення в цілі для перенесеної групи або категорії перериває перенос. У старих джерелах без `Category.IsRssFeedEnabled` використовується значення `false` з міграції схеми.
-
-`Group2Media` і `Category2Media` переносяться після `MediaItem`. Вони використовують збережені ID груп, категорій і папок.
-
-## Перша транзакція медіа RMP
-
-Запускайте після `apply-rmp-structure` та переносу RMS для цього кастомера. Цільовому SQL-доступу потрібні права читання, вставки та `IDENTITY_INSERT` для `MediaItem`.
-
-- **Атомарна публікація.** `MediaItem`, `MediaItemOptions` і `Site2MediaItem` записуються в одній транзакції Tenant DB. Команда зберігає вихідний `MediaId` і статуси публікації, зіставляє власника та підставляє цільові `LanguageId` і `SiteId`. Кожне медіа має мати рядок опцій. Повторний запуск пропускає ідентичні записи, а конфлікт зупиняє транзакцію.
-- **Playback.** Збережений URL копіюється без змін. Для URL із locator GUID у першому сегменті шляху, який належить вибраному RMS-акаунту джерела, потрібен той самий locator і asset у вибраному RMS-акаунті цілі. Решта непорожніх URL потрапляє в окремий лічильник. Відтворення перевіряється після копіювання файлів і налаштування маршрутизації.
-- **Межі проходу.** Рядки з LiveStreamId або LiveChannelId відкладаються до переносу Broadcast. Після цієї команди виконайте два проходи залежних даних.
-
-## Другий і третій проходи медіа RMP
-
-Пункт **5. Migrate content & metadata** послідовно запускає перенос медіа та два проходи залежних даних.
-
-- **Прохід 2.** Переносить `CC`, `Attachment`, `MediaAudioTrack` і `MetaDataFieldValue` для перенесених медіа. Команда зіставляє мови за кодом і поля метаданих за назвою. Назви файлів і ID записів зберігаються. Файли в Azure Storage копіюються окремо.
-- **Прохід 3.** Переносить зв’язки з групами, категоріями, обраним, тегами, плейлистами, дозволами та рекомендованими відео. Також переносить записи оригіналів і якостей, зовнішні медіапосилання, пов’язані відео, посилання, статистику, реакції, історію переглядів, скарги, коментарі та збережені записи meeting minutes. `FeaturedVideos` отримує цільовий `SiteId`, а meeting minutes — цільовий `LanguageId`. Зв’язок між двома медіа потрапляє в цей прохід, коли обидва належать до переносу VOD.
-- **Старі посилання.** Прохід зберігає `MediaItem.Alias` і переносить наявні записи `dbo.MediaAlias` із цільовим публічним ID. Якщо `CustomerId` відрізняється, додає відповідність від старого публічного ID до нового для кожного перенесеного медіа. Після коміту видаліть ключ `<instance>:MediaAliases_<targetCustomerId>` у Redis цільового RMP, щоб сервіс перечитав таблицю, і перевірте старе посилання.
-- **Інваріанти.** Кожен прохід фіксується однією транзакцією Tenant DB. Для всіх медіа в обсязі переносу в цілі мають існувати `MediaItem` і `MediaItemOptions`. Повторний запуск пропускає ідентичні рядки. Конфлікт даних або зайвий цільовий зв’язок групи, категорії чи дозволу зупиняє відповідний прохід.
-
-## Перенесення даних порталу RMP
-
-Перенос даних порталу завершує пункт **5. Migrate content & metadata**.
-
-- `Follower2User` зберігає підписки за іменами користувачів після їх перенесення.
-- `MediaCarousel` оновлює чотири seed-каруселі за їхніми ID, зокрема якщо в джерелі змінено тип. Додаткові каруселі будь-якого типу переносяться зі своїми ID. Для каруселі плейлиста команда зберігає її ID і перекодовує посилання на перенесений плейлист для цільового кастомера.
-- `SearchFields` і `SearchFieldPredefinedValues` синхронізуються за назвою поля. Для кожного перенесеного поля застосовується набір значень із джерела. Поля, наявні лише в цілі, зберігаються разом зі своїми значеннями. Закодовані значення сайтів, груп, категорій і тегів отримують цільові ID.
-- **Інваріанти.** Один коміт охоплює всі чотири таблиці. Повторний запуск з тими самими даними не створює дублікатів. Конфлікт наявного запису підписки чи додаткової каруселі, відсутній плейлист або відсутнє зіставлення сайту зупиняє весь прохід.
-
-Поза обсягом переносу залишаються `MediaJobs`, `WatchFolderJob`, `ApiKeys`, таблиці Secure Embed, `EmailLayouts` і `EmailTemplates`. Live-медіа, live-вкладення та live-метадані також поза обсягом переносу.
-
-## Перенесення Broadcast
-
-`plan` показує кількість невидалених live sources і channels для вибраного кастомера в кожному середовищі.
-
-1. Зупиніть ефіри на джерелі на час переносу. Для джерел AMS/RMS V2 спочатку виконайте `apply-rms`. Broadcast перевіряє перенесену зупинену подію за її іменем і типом. Якщо цільова подія має нове ім’я, додайте до JSON-конфіга поле `broadcastRmsLiveEvents` на верхньому рівні, наприклад `"broadcastRmsLiveEvents": { "123": "live_example" }`. Ключ — SQL ID джерела з `ls.LiveSource`, значення — публічне ім’я цільової RMS-події. Для Mux налаштуйте цільовий токен із доступом до перенесених Mux-джерел.
-2. Виберіть **6. Migrate Broadcast data**.
-
-3. Після перенесення учасників каналів і прив’язок плейлистів перебудуйте індекси Broadcast і RMP у цілі. Перевірте live sources, канали, ефіри, спільні зображення каналів та доступ до simulcast. Копіюйте потрібні зображення окремо в цільове сховище. Повторно налаштуйте auto-start майбутніх ефірів у цілі перед перемиканням.
-
-Команда переносить джерела, канали, шаблони, ефіри, simulcast-цілі та чотири таблиці зв’язків. Вона зберігає SQL ID і підставляє цільові `CustomerId`, `SiteId`, обліковий запис Broadcast і, за мапою, ім’я RMS-події. Перенос підтримує один обліковий запис Broadcast, на який посилаються джерела вибраного кастомера. Збережені ідентифікатори `MediaId` і `PlaylistId` потрібні для окремого проходу RMP.
-
-- **Видалені записи.** Джерела й канали з `DeletedTime` пропускаються разом із відповідними зв’язками. Канал або шаблон з видаленим джерелом переноситься без цього посилання. Завершені ефіри, які посилаються на видалене джерело, пропускаються з підрахунком у результаті `apply-broadcast`. Незавершений ефір із таким посиланням зупиняє перенос.
-- **Інваріанти.** Один коміт охоплює всі таблиці Broadcast. Повторний запуск пропускає ідентичні записи, а конфлікт відкочує прохід. Черга Service Bus і стан запусків RMS V2 належать середовищу. Команда зберігає час і налаштування ефіру, а ціль створює власні записи планувальника при повторному налаштуванні auto-start.
-
-### Учасники live-каналів і прив’язки плейлистів
-
-Цей підкрок виконується автоматично наприкінці пункту **6. Migrate Broadcast data** після перенесення каналів.
-
-Команда переносить `dbo.LiveChannelParticipant` і `dbo.LiveChannelPlaylists` однією транзакцією Tenant DB. Вона зберігає ID та переносить зв’язки невидалених каналів вибраного кастомера після перевірки цих каналів у цільовому Broadcast. Повторний запуск пропускає ідентичні записи. Відсутній канал, користувач, група або плейлист, а також зайвий чи конфліктний зв’язок зупиняють прохід.
-
-## Пункти меню
-
-| Пункт | Дія |
+| Step | Operation |
 | --- | --- |
-| 1. Preview and validate migration (plan) | Перевіряє доступ і показує лічильники. |
-| 2. Migrate RMS assets and live events | Переносить assets, locators, tracks і визначення live events. |
-| 3. Migrate RMP portal configuration | Переносить конфігурацію порталів і Tenant DB. |
-| 4. Migrate RMP users | Переносить користувачів, доступи, папки обраного й whitelist. |
-| 5. Migrate content & metadata | Послідовно переносить структуру RMP, медіа, деталі, зв’язки й аліаси та дані порталу. |
-| 6. Migrate Broadcast data | Переносить дані Broadcast, потім учасників live-каналів і прив’язки плейлистів у RMP Tenant DB. |
+| 1 | Validate the database connections and display customer-scoped counts, account counts, and AES-128 settings. |
+| 2 | Migrate RMS assets, streaming locators, tracks, and live event definitions. |
+| 3 | Migrate portal configuration, roles, languages, site mappings, and metadata definitions. |
+| 4 | Migrate users, access, favorite folders, and allowlisted domains. |
+| 5 | Migrate RMP structure, media, metadata, relationships, aliases, and portal data in order. |
+| 6 | Migrate Broadcast data, followed by RMP live-channel participants and playlist links. |
 
-Перед перемиканням оператор за runbook відкриває перенесене відео в цільовому RMP і перевіряє його відтворення через цільовий RMS. Якщо в обсязі міграції є live або активація обробки нових відео, runbook включає перевірку відповідного сценарію.
+The plan checks AES-128 compatibility across corresponding applications and checks the target RMS content key policy when encryption is enabled. It can be rerun independently. The menu records completed operations in `migration-journal.json` and resumes a partially completed group from its first unfinished operation. Changing `migration.json` starts a new journal. The journal tracks progress only.
 
-## Що звірити за попередньою міграцією
+## RMS migration
 
-Відновити фактичну послідовність успішного переносу. Для кожної задіяної бази визначити, які сутності копіюються, які посилання переприв’язуються до цілі та які дані відновлюються після імпорту. За цією послідовністю уточнити вимоги до цільового середовища, порядок підготовки RMP і RMS, момент зупинки записів, критерії перевірки та порядок відкату.
+- **Account scope.** The RMS step operates on the selected account. If several source RMS accounts are linked, set `source.rmsAccountId` to the GUID of the account marked as default in RMP. Assets, locators, and tracks are scoped to the selected RMS account and its assets.
+- **Identity and storage.** Asset, locator, and track GUIDs and their relationships are preserved. Asset container names are preserved, while `Properties_StorageAccountName` is set to the target account's primary storage. SQL Server generates `IntId` and `RowVersion`. Locators referencing a missing policy are skipped and counted separately for the source and target. Plan the Azure Storage blob copy, filters, and encryption settings separately.
+- **Live events.** Stop the selected account's events and wait for outstanding operations. The migrator preserves event GUIDs, names, settings, and publishing keys. It rebuilds ingest and preview URLs for the target and creates events in the stopped state. Live outputs and operation history stay in the source. Archived VOD follows the asset migration.
+- **Live ingest settings.** Use `target.rmsLive` for OME, SRT, and legacy RTSP Push settings. Ingest uses the target RMS `live.ingest.host` or the configured `ingestHost` fallback. Legacy preview uses the target default streaming endpoint. Direct SRT reserves a target port. See the runbook for the settings and their sources.
+- **Transactions and retries.** Target changes commit together. Identical rows are counted as already present. GUID or unique-name conflicts roll back the transaction, including direct SRT port reservations. Use the maintenance window for the final run. Source reads use `SERIALIZABLE` and can block concurrent changes.
+
+On an idle local SQL Server, a test migration of 50,000 assets, 99,999 locators, and 149,998 tracks took 8.0 seconds. A repeat run took 8.2 seconds without duplicates. Rehearse with representative Azure SQL capacity and data volumes to estimate the maintenance window.
+
+## RMP migration
+
+### Portal configuration
+
+The migrator matches seeded applications by type and uses the title when a type repeats. It updates the six portal settings tables, merges attachment settings by customer, kind, and live flag, and matches languages by code and roles by case-sensitive name. It updates existing sites, maps supported Tenant settings, and merges metadata fields, templates, predefined values, and template links. Target connections, domains, AES-128 settings, and `ApplicationConfigurationSetting` are prepared separately.
+
+The Tenant transaction commits before the Global transaction. If the Global commit fails, rerun step 3 to finish. Duplicate migration keys stop the operation. Unmatched target records are retained.
+
+### Users and access
+
+Run after portal configuration while the target Tenant is free of media and `FavoritesMedia`. New users retain their profile, status, identity type, and password hashes. Site, language, and role references are mapped. The target creates one-time activation and reset tokens. Seeded `administrator` and `formeruser` records retain their target credentials and access.
+
+Favorite folder IDs are preserved. A conflicting seeded default folder can be reassigned within the transaction. A conflict with an ordinary target folder stops the run. `FavoritesMedia` is handled after media and uses the preserved IDs. Target allowlist entries outside the source list stop the migration for review. The user step commits as one Tenant transaction.
+
+### Content and metadata
+
+- **Structure.** Groups, categories, folders, memberships, user links, and pending invitations are copied together. IDs are preserved and site references are mapped. Copying invitation records does not send new invitations.
+- **VOD media.** `MediaItem`, `MediaItemOptions`, and `Site2MediaItem` commit together. The migrator preserves media IDs, publication state, aliases, and stored playback URLs. It verifies RMS locator GUIDs that belong to the selected source RMS account. Broadcast-linked media is deferred.
+- **Media details and relationships.** Later transactions copy captions, attachments, audio tracks, metadata values, group and category links, favorites, tags, playlists, permissions, featured videos, originals, quality records, external references, related media, statistics, reactions, history, comments, reports, and meeting minutes. A link between two media items requires both items in the VOD migration scope. Copy the corresponding files separately.
+- **Legacy aliases.** When customer IDs differ, `dbo.MediaAlias` receives mappings from old public IDs to the target IDs. After commit, invalidate the target Redis key `<instance>:MediaAliases_<targetCustomerId>` and test an old link.
+- **Portal data.** The last transaction synchronizes follows, seeded and additional carousels, search fields, and predefined search values. It maps encoded references to target sites, groups, categories, tags, and playlists. Target-only search fields and their values are retained.
+
+Equivalent rows are skipped on retry. Conflicting rows or unexpected target access relationships stop the applicable transaction. Media jobs, Watch Folder jobs, API keys, Secure Embed tables, email layouts and templates, and live media, attachments, and metadata are outside the SQL migration scope.
+
+## Broadcast migration
+
+Stop live sources before migrating. The migrator matches multiple Broadcast accounts by name within the selected customer. Each AMS or RMS V2 source must resolve to a stopped event of the expected type in the linked target RMS account. If a target event has a different name, set the top-level `broadcastRmsLiveEvents` map from the source `ls.LiveSource` ID to that event name. Mux sources require a token configured on the corresponding target Broadcast account.
+
+The Broadcast transaction copies sources, channels, templates, streams, simulcast targets, and their link tables. It preserves SQL IDs and maps customer, site, account, and event references. Deleted sources and channels are omitted. Optional defaults pointing to deleted sources are cleared. Completed historical streams referencing a deleted source are skipped and counted. An unfinished stream with the same reference blocks the operation.
+
+The final Tenant transaction copies `LiveChannelParticipant` and `LiveChannelPlaylists` after checking that the channels and their referenced users, groups, and playlists exist. Target-only or conflicting links are reported. Use the runbook to rebuild indexes, copy channel artwork, configure auto-start for upcoming streams, and validate playback and simulcast before cutover.
