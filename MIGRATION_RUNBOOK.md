@@ -10,6 +10,7 @@
 ## 2. Retrieve the SQL connection strings and OME passphrase
 
 1. In the **Azure portal**, go to **Key Vault → Objects → Secrets** for each environment. Open the current version of each secret and select **Show Secret Value**. Copy the values directly into the local `migration.json`. [Retrieve a secret in the Azure portal](https://learn.microsoft.com/en-us/azure/key-vault/secrets/quick-create-portal#retrieve-a-secret-from-key-vault)
+   If **Show Secret Value** is unavailable in a managed resource group, follow [How to get Key Vault secrets using Azure CLI](https://ravnur.atlassian.net/wiki/spaces/RMP/pages/3602219009/How+to+get+key+vault+secrets+using+AZ+CLI). This applies to the source and target SQL connection strings and to the target OME and RTSP Push passphrases. Copy the retrieved values directly into your local `migration.json`.
 2. Verify the SQL server and database name in each connection string. If the secret names differ, check the configuration for that deployment.
 
 | Field in `source` and `target` | Database | Typical secret name |
